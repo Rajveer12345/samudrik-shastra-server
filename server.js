@@ -77,6 +77,20 @@ async function initDB() {
         created_at DATETIME
       )
     `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS past_feedback (
+        record_id VARCHAR(64) PRIMARY KEY,
+        email VARCHAR(255),
+        answers VARCHAR(16),
+        total INT,
+        yes_count INT,
+        partly_count INT,
+        no_count INT,
+        approx TINYINT,
+        created_at DATETIME,
+        updated_at DATETIME
+      )
+    `);
     console.log("Database ready — persistent customer history enabled");
   } catch(e) {
     console.error("Database init failed — persistent storage disabled:", e.message);
@@ -383,6 +397,13 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       <div style="background:#f0faf5;border-radius:6px;padding:6px 10px;font-size:12px"><b style="color:#16A085">Window:</b> ${p.primary_window||""}</div>
     </div>`).join("");
 
+  const escH = t => String(t == null ? "" : t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const pastEvents = (R.past_events||[]).map(e => `
+    <div style="border-left:3px solid #A78BFA;padding:9px 12px;margin-bottom:8px;background:#faf7ff;border-radius:0 8px 8px 0">
+      <div style="font-size:12px;color:#6B21A8;font-weight:700">Ages ${escH(e.age_from)} to ${escH(e.age_to)} (${escH(e.years)}) &middot; ${escH(e.area)}</div>
+      <div style="font-size:13px;color:#333;line-height:1.6;margin-top:3px">${escH(e.event)}</div>
+    </div>`).join("");
+
   const lagnas = (R.shubh_lagnas||[]).map((l,i) => `
     <div style="border-left:3px solid ${i===0?"#16A085":i===1?"#E67E22":"#2471A3"};padding:10px 14px;margin-bottom:10px;background:#fafafa;border-radius:0 8px 8px 0">
       <div style="font-weight:700;color:#1a1a1a">Shubh Lagna ${l.number} — ${l.probability||""} &nbsp;<span style="font-weight:400;font-size:12px;color:#666">📅 ${l.window||""}</span></div>
@@ -469,6 +490,13 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       </div>
     </div>
 
+    ${pastEvents ? `<!-- PAST -->
+    <div style="margin-bottom:20px">
+      <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:6px;font-weight:700">&#10022; YOUR PAST, DOES IT MATCH? &#10022;</div>
+      <div style="font-size:12px;color:#777;margin-bottom:10px">These are traditional interpretations of your palm and your Vedic timing. They are age windows, not exact dates.${R.timing && R.timing.approx ? " Add your time of birth next time for sharper dates." : ""}</div>
+      ${pastEvents}
+    </div>` : ""}
+
     <!-- SHUBH LAGNAS -->
     <div style="margin-bottom:20px">
       <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:12px;font-weight:700">✦ SHUBH LAGNA WINDOWS ✦</div>
@@ -533,13 +561,223 @@ function sendJSON(res, obj, status) {
   res.end(str);
 }
 function makeId() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+// ── VEDIC TIMING (Vimshottari) FROM THE MOON'S POSITION AT BIRTH ─────────────
+// The Moon's longitude is worked out with a compact version of Meeus' lunar series
+// (good to about 0.01 degree), converted to the sidereal zodiac with the Lahiri ayanamsa.
+// Birth time is taken as Indian Standard Time. If no birth time is given, noon is used
+// and the result is marked approximate.
+const DASHA_PLANETS = ["Ketu","Venus","Sun","Moon","Mars","Rahu","Jupiter","Saturn","Mercury"];
+const DASHA_YEARS   = [7,20,6,10,7,18,16,19,17];
+const YEAR_MS = 365.25 * 24 * 3600 * 1000;
+
+// [D, M, M', F, coefficient in 1e-6 degree]
+const MOON_LON_TERMS = [
+  [0,0,1,0,6288774],[2,0,-1,0,1274027],[2,0,0,0,658314],[0,0,2,0,213618],[0,1,0,0,-185116],
+  [0,0,0,2,-114332],[2,0,-2,0,58793],[2,-1,-1,0,57066],[2,0,1,0,53322],[2,-1,0,0,45758],
+  [0,1,-1,0,-40923],[1,0,0,0,-34720],[0,1,1,0,-30383],[2,0,0,-2,15327],[0,0,1,2,-12528],
+  [0,0,1,-2,10980],[4,0,-1,0,10675],[0,0,3,0,10034],[4,0,-2,0,8548],[2,1,-1,0,-7888],
+  [2,1,0,0,-6766],[1,0,-1,0,-5163],[1,1,0,0,4987],[2,-1,1,0,4036],[2,0,2,0,3994],
+  [4,0,0,0,3861],[2,0,-3,0,3665],[0,1,-2,0,-2689],[2,0,-1,2,-2602],[2,-1,-2,0,2390],
+  [1,0,1,0,-2348],[2,-2,0,0,2236],[0,1,2,0,-2120],[0,2,0,0,-2069],[2,-2,-1,0,2048],
+  [2,0,1,-2,-1773],[2,0,0,2,-1595],[4,-1,-1,0,1215],[0,0,2,2,-1110],[3,0,-1,0,-892],
+  [2,1,1,0,-810],[4,-1,-2,0,759],[0,2,-1,0,-713],[2,2,-1,0,-700],[2,1,-2,0,691],
+  [2,-1,0,-2,596],[4,0,1,0,549],[0,0,4,0,537],[4,-1,0,0,520],[1,0,-2,0,-487],
+  [2,1,0,-2,-399],[0,0,2,-2,-381],[1,1,1,0,351],[3,0,-2,0,-340],[4,0,-3,0,330],
+  [2,-1,2,0,327],[0,2,1,0,-323],[1,1,-1,0,299],[2,0,3,0,294]
+];
+
+function moonTropicalLongitude(jd) {
+  const T = (jd - 2451545.0) / 36525;
+  const rad = Math.PI / 180;
+  const norm = x => ((x % 360) + 360) % 360;
+  const Lp = norm(218.3164477 + 481267.88123421*T - 0.0015786*T*T + T*T*T/538841 - T*T*T*T/65194000);
+  const D  = norm(297.8501921 + 445267.1114034*T  - 0.0018819*T*T + T*T*T/545868 - T*T*T*T/113065000);
+  const M  = norm(357.5291092 + 35999.0502909*T   - 0.0001536*T*T + T*T*T/24490000);
+  const Mp = norm(134.9633964 + 477198.8675055*T  + 0.0087414*T*T + T*T*T/69699 - T*T*T*T/14712000);
+  const F  = norm(93.2720950  + 483202.0175233*T  - 0.0036539*T*T - T*T*T/3526000 + T*T*T*T/863310000);
+  const A1 = norm(119.75 + 131.849*T), A2 = norm(53.09 + 479264.290*T);
+  const E = 1 - 0.002516*T - 0.0000074*T*T;
+  let sum = 0;
+  for (const [d,m,mp,f,c] of MOON_LON_TERMS) {
+    const arg = (d*D + m*M + mp*Mp + f*F) * rad;
+    sum += c * (Math.abs(m)===1 ? E : Math.abs(m)===2 ? E*E : 1) * Math.sin(arg);
+  }
+  sum += 3958*Math.sin(A1*rad) + 1962*Math.sin((Lp-F)*rad) + 318*Math.sin(A2*rad);
+  return norm(Lp + sum/1e6);
+}
+function lahiriAyanamsa(jd) { return 23.8531 + (jd - 2451545.0) / 365.25 * 0.013969; }
+function julianDayFromMs(ms) { return ms / 86400000 + 2440587.5; }
+
+// dob "YYYY-MM-DD", tob "HH:MM" (IST) or "" -> { birthMs, approx }
+function parseBirthMoment(dob, tob) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dob||""));
+  if (!m) return null;
+  const t = /^(\d{1,2}):(\d{2})$/.exec(String(tob||"").trim());
+  const hh = t ? Math.min(23, parseInt(t[1],10)) : 12, mm = t ? Math.min(59, parseInt(t[2],10)) : 0;
+  const utc = Date.UTC(+m[1], +m[2]-1, +m[3], hh, mm) - (5.5*3600*1000); // IST -> UTC
+  return { birthMs: utc, approx: !t };
+}
+
+const fmtMonYear = ms => new Date(ms).toLocaleDateString("en-IN", { month:"short", year:"numeric", timeZone:"Asia/Kolkata" });
+
+// Returns { approx, mahas:[{planet,startMs,endMs,antars:[{planet,startMs,endMs}]}], current:{maha,antar,mahaEnds,remaining} }
+function vimshottari(dob, tob, nowMs) {
+  const bm = parseBirthMoment(dob, tob);
+  if (!bm) return null;
+  nowMs = nowMs || Date.now();
+  const jd = julianDayFromMs(bm.birthMs);
+  const sid = (((moonTropicalLongitude(jd) - lahiriAyanamsa(jd)) % 360) + 360) % 360;
+  const span = 360 / 27;
+  const nak = Math.floor(sid / span);
+  const frac = (sid - nak*span) / span;
+  let idx = nak % 9;
+  let start = bm.birthMs - frac * DASHA_YEARS[idx] * YEAR_MS;
+  const mahas = [];
+  while (start < nowMs + 1) {
+    const end = start + DASHA_YEARS[idx] * YEAR_MS;
+    const antars = [];
+    let s = start;
+    for (let k = 0; k < 9; k++) {
+      const a = (idx + k) % 9;
+      const e = s + DASHA_YEARS[idx] * DASHA_YEARS[a] / 120 * YEAR_MS;
+      antars.push({ planet: DASHA_PLANETS[a], startMs: s, endMs: e });
+      s = e;
+    }
+    mahas.push({ planet: DASHA_PLANETS[idx], startMs: start, endMs: end, antars });
+    start = end; idx = (idx + 1) % 9;
+  }
+  const cm = mahas[mahas.length-1];
+  const ca = cm.antars.find(a => nowMs >= a.startMs && nowMs < a.endMs) || cm.antars[cm.antars.length-1];
+  return {
+    approx: bm.approx, birthMs: bm.birthMs, moonSidereal: sid,
+    mahas,
+    current: { maha: cm.planet, antar: ca.planet, mahaEnds: fmtMonYear(cm.endMs), antarEnds: fmtMonYear(ca.endMs),
+               remaining: Math.round((cm.endMs - nowMs) / YEAR_MS * 10) / 10 }
+  };
+}
+
+// Plain-text timeline of the PAST for the reading engine
+function pastTimelineText(vim) {
+  if (!vim) return "";
+  const ageAt = ms => Math.max(0, Math.round((ms - vim.birthMs) / YEAR_MS * 10) / 10);
+  const now = Date.now();
+  const lines = [];
+  for (const m of vim.mahas) {
+    const end = Math.min(m.endMs, now);
+    lines.push(`${m.planet} Mahadasha: ${fmtMonYear(Math.max(m.startMs, vim.birthMs))} to ${m.endMs > now ? "now" : fmtMonYear(m.endMs)} (age ${ageAt(Math.max(m.startMs, vim.birthMs))} to ${ageAt(end)})`);
+    for (const a of m.antars) {
+      if (a.endMs <= vim.birthMs || a.startMs >= now) continue;
+      lines.push(`   ${m.planet}/${a.planet}: ${fmtMonYear(Math.max(a.startMs, vim.birthMs))} to ${a.endMs > now ? "now" : fmtMonYear(a.endMs)}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+// ── PAST EVENTS CHECK ─────────────────────────────────────
+// The reading engine proposes 5 to 8 past milestones as age windows. Everything it returns is
+// checked here before a customer sees it: sensible ages, allowed life areas, no death or
+// lifespan or named disease, illness only ever as a "possible" phase.
+const PAST_AREAS = ["Education","Career","Relocation or Travel","Relationship","Marriage","Children","Family","Finances","Property","Health","Spiritual"];
+const PAST_AREAS_UNDER_18 = ["Education","Family","Relocation or Travel","Health","Spiritual"];
+const PAST_BLOCKED = /\b(death|dead|die|dies|died|dying|deceased|passed away|passing|funeral|demise|bereave\w*|suicid\w*|accident\w*|lifespan|life span|cancer|tumou?r|fatal\w*|terminal\w*|stroke|heart attack|surgery)\b/i;
+
+function cleanPastEvents(list, dob, age, approx) {
+  if (!Array.isArray(list) || !dob || !isFinite(age)) return [];
+  const birthYear = new Date(dob).getFullYear();
+  const str = (v, n) => String(v == null ? "" : v).replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+  const allowed = age < 18 ? PAST_AREAS_UNDER_18 : PAST_AREAS;
+  const out = [];
+  for (const e of list) {
+    if (!e || typeof e !== "object") continue;
+    const ageFrom = Math.round(Number(e.age_from)), ageTo = Math.round(Number(e.age_to));
+    if (!isFinite(ageFrom) || !isFinite(ageTo) || ageFrom < 0 || ageTo < ageFrom || ageTo > age || ageTo - ageFrom > 6) continue;
+    const area = allowed.find(a => a.toLowerCase() === str(e.area, 40).toLowerCase());
+    if (!area) continue;
+    let event = str(e.event, 280);
+    const basis = str(e.basis, 200);
+    if (event.length < 15) continue;
+    if (PAST_BLOCKED.test(event) || PAST_BLOCKED.test(basis)) continue;
+    if (area === "Health" && !/\b(possible|possibly|may|might|perhaps)\b/i.test(event)) event = "Possibly: " + event;
+    out.push({
+      age_from: ageFrom, age_to: ageTo,
+      years: (birthYear + ageFrom) + " to " + (birthYear + ageTo),
+      area, event, basis,
+      strength: (!approx && String(e.strength).toLowerCase() === "strong") ? "Strong" : "Moderate"
+    });
+  }
+  out.sort((a, b) => a.age_from - b.age_from);
+  return out.length >= 3 ? out.slice(0, 8) : [];
+}
+
+function pastEventsPrompt(age, approx, timelineText, todayStr) {
+  return `
+=== PAST EVENTS CHECK (the "past_events" field) ===
+Today is ${todayStr}. The customer will be asked to confirm each past event, so say only what the palm and the timeline can reasonably suggest.
+EXACT TIMING, calculated from the Moon's position at birth${approx ? " (birth time was NOT given, so these dates can be off by several years; rely more on the palm and use wider windows)" : ""}:
+${timelineText}
+
+Write 5 to 8 entries in "past_events" about the PAST. Every window must end before today. Rules:
+- Each entry is an age window of ${approx ? "4 to 5" : "2 to 5"} years (age_from and age_to as whole numbers, age_to not above ${age}) and ONE life area.
+- Base each entry on the palm (breaks, islands, crosses, changes in depth or direction on a line, read against the traditional age scale along the lines) AND on the timing period that covers those years. Say both in "basis" in at most 25 words.
+- Spread the entries across the life so far, from school years (if the age allows) to recent years. Include at least one from the last 5 years.
+- Allowed life areas: ${(age < 18 ? PAST_AREAS_UNDER_18 : PAST_AREAS).join(", ")}.
+- Health may appear ONLY as a possible phase and must use the word "possible" or "may", for example "a possible phase of low energy". Never name a disease.
+- NEVER mention death, loss of a person, funerals, suicide, accidents, lifespan, surgery, cancer or any named disease.
+- Do not invent names, places, employers or exact dates. Describe the kind of event in one plain sentence that the person can check, for example "A change of city or home, or a big change in daily routine."
+- No negative absolutes. Neutral, respectful tone.
+- strength is "Strong" when palm and timing agree, otherwise "Moderate".${approx ? " Birth time is unknown, so use \"Moderate\" for every entry." : ""}
+`;
+}
+
+// Feedback on the past events: Yes / Partly / No per card, saved once per reading
+const feedbackLimiter = new Map(); // ip -> { count, resetAt }
+function feedbackAllowed(ip) {
+  const now = Date.now();
+  const e = feedbackLimiter.get(ip);
+  if (!e || now > e.resetAt) { feedbackLimiter.set(ip, { count: 1, resetAt: now + 3600000 }); return true; }
+  e.count++;
+  return e.count <= 120;
+}
+
+async function handlePastFeedback(req, res) {
+  const origin = req.headers.origin || "", referer = req.headers.referer || "";
+  if (origin && !ALLOWED_ORIGINS.some(o => origin.startsWith(o) || referer.startsWith(o))) { sendJSON(res, { error: "Unauthorised origin" }, 403); return; }
+  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  if (!feedbackAllowed(ip)) { sendJSON(res, { error: "Too many requests" }, 429); return; }
+  let body;
+  try { body = JSON.parse(await readBody(req)); } catch (e) { sendJSON(res, { error: "Invalid request" }, 400); return; }
+  const recordId = String(body.recordId || "");
+  if (!/^[A-Za-z0-9_\-]{4,64}$/.test(recordId) || !Array.isArray(body.answers) || body.answers.length < 1 || body.answers.length > 8) { sendJSON(res, { error: "Invalid request" }, 400); return; }
+  const answers = body.answers.map(a => (a === "yes" || a === "partly" || a === "no") ? a : "");
+  const yes = answers.filter(a => a === "yes").length, partly = answers.filter(a => a === "partly").length, no = answers.filter(a => a === "no").length;
+  const known = DB.readings.some(r => r.id === recordId);
+  let email = null, dbKnown = false;
+  if (dbPool) {
+    try {
+      const [rows] = await dbPool.query("SELECT email FROM readings WHERE id=? LIMIT 1", [recordId]);
+      if (rows.length) { dbKnown = true; email = rows[0].email || null; }
+    } catch (e) { console.error("past-feedback lookup failed:", e.message); }
+  }
+  if (!known && !dbKnown) { sendJSON(res, { error: "Reading not found" }, 404); return; }
+  if (dbPool) {
+    try {
+      await dbPool.query(
+        "INSERT INTO past_feedback (record_id, email, answers, total, yes_count, partly_count, no_count, approx, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) " +
+        "ON DUPLICATE KEY UPDATE answers=VALUES(answers), total=VALUES(total), yes_count=VALUES(yes_count), partly_count=VALUES(partly_count), no_count=VALUES(no_count), updated_at=VALUES(updated_at)",
+        [recordId, email, answers.map(a => a ? a[0] : "-").join(""), answers.length, yes, partly, no, body.approx ? 1 : 0, new Date(), new Date()]
+      );
+    } catch (e) { console.error("past-feedback save failed:", e.message); sendJSON(res, { error: "Could not save" }, 500); return; }
+  }
+  sendJSON(res, { ok: true });
+}
+
 function calcAge(dob) {
   const b = new Date(dob), n = new Date();
   let y = n.getFullYear() - b.getFullYear();
   if (n.getMonth() - b.getMonth() < 0 || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) y--;
   return y;
 }
-function calcDasha(dob) {
+function calcDashaSimple(dob) {
   const planets = ["Ketu","Venus","Sun","Moon","Mars","Rahu","Jupiter","Saturn","Mercury"];
   const years   = [7,20,6,10,7,18,16,19,17];
   const b = new Date(dob), now = new Date();
@@ -557,6 +795,12 @@ function calcDasha(dob) {
   const remaining = years[ci] - elapsed;
   const mahaEnds = new Date(now.getTime() + remaining*365.25*24*3600*1000);
   return { maha:planets[ci], antar:planets[(ci+1)%9], mahaEnds:mahaEnds.toLocaleDateString("en-IN",{month:"short",year:"numeric"}), remaining:Math.round(remaining*10)/10 };
+}
+// Current period for the customer: real Vedic timing when it can be worked out, otherwise the old simple method
+function calcDasha(dob, tob) {
+  try { const v = vimshottari(dob, tob); if (v) return Object.assign({}, v.current, { approx: v.approx }); }
+  catch (e) { console.error("Vedic timing failed, using simple timing:", e.message); }
+  return calcDashaSimple(dob);
 }
 function getStage(age) {
   if (age<=12) return "Child (0-12)";
@@ -591,9 +835,15 @@ function callClaude(messages, maxTokens, systemPrompt) {
   });
 }
 
-async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, engine, priorReadingSummary) {
+async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, engine, priorReadingSummary, tob) {
   const age   = dob ? calcAge(dob) : 35;
-  const dasha = dob ? calcDasha(dob) : { maha:"Saturn", antar:"Jupiter", mahaEnds:"2028", remaining:2 };
+  let vim = null;
+  if (dob) { try { vim = vimshottari(dob, tob); } catch (e) { console.error("Vedic timing failed:", e.message); } }
+  const dasha = vim ? vim.current : (dob ? calcDashaSimple(dob) : { maha:"Saturn", antar:"Jupiter", mahaEnds:"2028", remaining:2 });
+  const wantPast = !!(vim && !priorReadingSummary && age >= 8);
+  const approx = !!(vim && vim.approx);
+  const todayStr = new Date().toLocaleDateString("en-IN", { day:"numeric", month:"long", year:"numeric" });
+  const pastBlock = wantPast ? pastEventsPrompt(age, approx, pastTimelineText(vim), todayStr) : "";
   const stage = getStage(age);
   const concernsText = concerns && concerns.length > 0 ? `Primary concerns: ${concerns.join(", ")}.` : "";
 
@@ -629,7 +879,7 @@ For this new reading, you MUST:
 ` : "";
 
   const SYSTEM = `You are a master Vedic palmist combining Samudrik Shastra with Vimshottari Dasha.
-${bookKnowledge}${progressInstructions}
+${bookKnowledge}${progressInstructions}${pastBlock}
 PERSON: ${name||"the person"}, Age: ${age}, DOB: ${dob||"unknown"}, Gender: ${gender||"not specified"}
 LIFE STAGE: ${stage}
 CURRENT DASHA: ${dasha.maha} Mahadasha (ends ${dasha.mahaEnds}, ${dasha.remaining} years remaining), ${dasha.antar} Antardasha
@@ -651,7 +901,7 @@ PALM READING INSTRUCTIONS:
 5. For problems: identify exactly when they started (age and year) and when they will resolve
 6. Use ONLY plain ASCII-safe text in JSON string values — NO Hindi/Sanskrit script, NO smart/curly quotes (‘’“”), NO em-dashes (—), NO en-dashes (–). Use straight apostrophes (') and hyphens (-) only. Violating this will break JSON parsing.
 7. Respond with ONLY a valid JSON object — nothing before or after
-8. All date windows must be in the FUTURE — current year is 2026
+8. All date windows must be in the FUTURE (except the past_events field, which is about the past) — current year is 2026
 
 JSON structure — include ALL fields exactly as shown:
 {
@@ -715,10 +965,10 @@ JSON structure — include ALL fields exactly as shown:
     {"en":"second positive sign"},
     {"en":"third positive sign"},
     {"en":"fourth positive sign"}
-  ]
+  ]${wantPast ? ',\n  "past_events": [\n    {"age_from":24,"age_to":27,"area":"Career","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}\n  ]' : ""}
 }
 
-Include ALL sections. All dates must be future dates after June 2026. Keep each text field under 60 words. Do NOT add any fields beyond those specified.`;
+Include ALL sections. All dates must be future dates after June 2026, except inside past_events. Keep each text field under 60 words. Do NOT add any fields beyond those specified.`;
 
   const messages = [{
     role: "user",
@@ -728,7 +978,7 @@ Include ALL sections. All dates must be future dates after June 2026. Keep each 
     ]
   }];
 
-  const raw = await callClaude(messages, 8000, SYSTEM);
+  const raw = await callClaude(messages, 9500, SYSTEM);
 
   let text = raw.replace(/```json\s*/gi,"").replace(/```\s*/g,"");
   const start = text.indexOf("{");
@@ -767,6 +1017,8 @@ Include ALL sections. All dates must be future dates after June 2026. Keep each 
       .replace(/,\s*]/g,"]");                      // trailing commas before ]
     result = JSON.parse(cleaned);
   }
+  result.past_events = wantPast ? cleanPastEvents(result.past_events, dob, age, approx) : [];
+  result.timing = vim ? { current: vim.current, approx: vim.approx } : null;
   result._meta = { name, age, dob, gender, stage, dasha, concerns };
   return result;
 }
@@ -899,7 +1151,8 @@ async function handleRequest(req, res) {
     if (!API_KEY) { console.error("Server misconfigured: reading engine key not set"); sendJSON(res,{error:GENERIC_ERROR},500); return; }
     let body;
     try { body=JSON.parse(await readBody(req)); } catch(e) { sendJSON(res,{error:"Invalid request"},400); return; }
-    const {imageData,mediaType,name,dob,gender,concerns,engine:engineIn,userEmail,paymentId,isProgress,reviewCode}=body;
+    const {imageData,mediaType,name,dob,gender,concerns,engine:engineIn,userEmail,paymentId,isProgress,reviewCode,timeOfBirth}=body;
+    const tob = /^\d{1,2}:\d{2}$/.test(String(timeOfBirth||"").trim()) ? String(timeOfBirth).trim() : "";
     // ── REVIEWER ACCESS CODE (app store review only) ──
     let usingReviewCode = false;
     if (reviewCode) {
@@ -951,13 +1204,13 @@ Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (re
       let reading, hrReadingResult = null;
       if (engine === 'both') {
         const [classicalReading, hastaReading] = await Promise.all([
-          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'classical',priorReadingSummary),
-          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary)
+          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'classical',priorReadingSummary,tob),
+          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary,tob)
         ]);
         reading = classicalReading;
         hrReadingResult = hastaReading;
       } else {
-        reading = await analyzePalm(imageData,mediaType,name,dob,gender,concerns,engine,priorReadingSummary);
+        reading = await analyzePalm(imageData,mediaType,name,dob,gender,concerns,engine,priorReadingSummary,tob);
       }
       const record = { id:makeId(),name:name||"Anonymous",dob:dob||"",age:dob?calcAge(dob):0,gender:gender||"",concerns:concerns||[],status:"completed",createdAt:new Date().toISOString(),readingData:reading };
       DB.readings.push(record);
@@ -975,7 +1228,7 @@ Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (re
       // ── SEND READING EMAIL (async, don't block response) ──
       const age = dob ? calcAge(dob) : 0;
       const stage = age<=12?"Child (0-12)":age<=18?"Teenager (13-18)":age<=25?"Young Adult (19-25)":age<=45?"Working Professional (26-45)":age<=60?"Middle Age (46-60)":"Senior (60+)";
-      const dasha = dob ? calcDasha(dob) : null;
+      const dasha = dob ? calcDasha(dob, tob) : null;
       const emailHtml = buildReadingEmail(name||"Friend", age, stage, concerns||[], dasha, reading);
       const subject = "Your BhagyaKar Reading — " + (name||"Friend") + " ✦";
       // Send to user if they provided email
@@ -996,6 +1249,8 @@ Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (re
     }
     return;
   }
+
+  if (req.method==="POST" && url==="/past-feedback") { await handlePastFeedback(req, res); return; }
 
   if (req.method==="POST" && url==="/ask-jyotishi") {
     let body;
@@ -1263,7 +1518,7 @@ const RETENTION_MONTHS = 12;
 async function runRetentionCleanup(pool, now, dryRun) {
   const cutoff = new Date(now.getTime());
   cutoff.setMonth(cutoff.getMonth() - RETENTION_MONTHS);
-  const out = { customers: 0, readings: 0, notes: 0, consults: 0, orphanNotes: 0, orphanConsults: 0, anonymousReadings: 0 };
+  const out = { customers: 0, readings: 0, notes: 0, consults: 0, pastFeedback: 0, orphanNotes: 0, orphanConsults: 0, orphanFeedback: 0, anonymousReadings: 0 };
   if (!pool) return out;
 
   // 1. Customers whose most recent reading is older than the cutoff
@@ -1276,9 +1531,10 @@ async function runRetentionCleanup(pool, now, dryRun) {
     const [r1] = await pool.query("DELETE FROM readings WHERE email=?", [email]);
     const [r2] = await pool.query("DELETE FROM consultation_notes WHERE email=?", [email]);
     const [r3] = await pool.query("DELETE FROM consult_requests WHERE email=?", [email]);
+    const [r4] = await pool.query("DELETE FROM past_feedback WHERE email=?", [email]);
     // Keep the payment id (so it can never be reused) but remove the email
     await pool.query("UPDATE reading_payments SET email=NULL WHERE email=?", [email]);
-    out.readings += r1.affectedRows || 0; out.notes += r2.affectedRows || 0; out.consults += r3.affectedRows || 0;
+    out.readings += r1.affectedRows || 0; out.notes += r2.affectedRows || 0; out.consults += r3.affectedRows || 0; out.pastFeedback += r4.affectedRows || 0;
   }
 
   // 2. Readings with no email, older than the cutoff
@@ -1290,10 +1546,12 @@ async function runRetentionCleanup(pool, now, dryRun) {
   const orphan = "created_at < ? AND (email IS NULL OR email='' OR email NOT IN (SELECT email FROM readings WHERE email IS NOT NULL))";
   const [c5] = await pool.query("SELECT COUNT(*) AS n FROM consultation_notes WHERE " + orphan, [cutoff]);
   const [c6] = await pool.query("SELECT COUNT(*) AS n FROM consult_requests WHERE " + orphan, [cutoff]);
-  out.orphanNotes = Number(c5[0].n) || 0; out.orphanConsults = Number(c6[0].n) || 0;
+  const [c7] = await pool.query("SELECT COUNT(*) AS n FROM past_feedback WHERE " + orphan, [cutoff]);
+  out.orphanNotes = Number(c5[0].n) || 0; out.orphanConsults = Number(c6[0].n) || 0; out.orphanFeedback = Number(c7[0].n) || 0;
   if (!dryRun) {
     if (out.orphanNotes) await pool.query("DELETE FROM consultation_notes WHERE " + orphan, [cutoff]);
     if (out.orphanConsults) await pool.query("DELETE FROM consult_requests WHERE " + orphan, [cutoff]);
+    if (out.orphanFeedback) await pool.query("DELETE FROM past_feedback WHERE " + orphan, [cutoff]);
     // 4. Same cutoff for the in-memory copy
     DB.readings = DB.readings.filter(r => new Date(r.createdAt) >= cutoff);
   }

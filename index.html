@@ -103,6 +103,17 @@ body{min-height:100vh;background:var(--bg);color:var(--text);font-family:'Crimso
 .dasha-val{font-size:13px;color:#A78BFA;font-weight:600}
 
 /* Lagnas */
+.past-note{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px}
+.past-card{border-radius:11px;padding:13px 14px;margin-bottom:10px;border:1px solid rgba(255,255,255,0.1);border-left:3px solid var(--gold);background:rgba(255,255,255,0.03)}
+.past-hdr{font-size:11px;color:var(--gold);letter-spacing:1px;margin-bottom:5px}
+.past-body{font-size:14px;line-height:1.65;margin-bottom:6px}
+.past-basis{font-size:11px;color:var(--dim);line-height:1.5;margin-bottom:9px}
+.past-btns{display:flex;gap:8px}
+.past-btn{flex:1;padding:9px 4px;border-radius:9px;border:1px solid rgba(255,255,255,0.18);background:transparent;color:inherit;font-size:13px;cursor:pointer}
+.past-btn.sel-yes{background:rgba(46,204,113,0.18);border-color:rgba(46,204,113,0.6)}
+.past-btn.sel-partly{background:rgba(241,196,15,0.15);border-color:rgba(241,196,15,0.55)}
+.past-btn.sel-no{background:rgba(231,76,60,0.14);border-color:rgba(231,76,60,0.5)}
+.past-score{text-align:center;font-size:14px;line-height:1.6;padding:12px;border-radius:11px;background:rgba(201,162,39,0.08);border:1px solid rgba(201,162,39,0.25);margin-top:4px}
 .lagna{border-radius:11px;padding:14px;margin-bottom:10px;border-left:3px solid}
 .lagna-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:4px}
 .lagna-num{font-family:'Cinzel Decorative',cursive;font-size:9px;letter-spacing:2px}
@@ -233,6 +244,10 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
       <div class="f-full">
         <label class="f-label" for="inp-email">Email <span style="color:var(--dim);font-size:11px">(your reading will be sent here)</span></label>
         <input id="inp-email" class="inp" type="email" placeholder="your@email.com"/>
+      </div>
+      <div class="f-full">
+        <label class="f-label" for="inp-tob">Time of birth <span style="color:var(--dim);font-size:11px">(optional, makes your past and future dates sharper)</span></label>
+        <input id="inp-tob" class="inp" type="time"/>
       </div>
     </div>
     <p class="f-hint">Date of birth is required for accurate Dasha period calculation. Your full reading will be emailed to you as a beautiful keepsake.</p>
@@ -386,6 +401,14 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
       <div id="r-positive"></div>
     </div>
 
+    <!-- Past events check -->
+    <div id="r-past-section" style="display:none;margin-bottom:18px">
+      <div class="sec-title" style="margin-bottom:6px">&#10022; YOUR PAST: DOES IT MATCH? &#10022;</div>
+      <div class="past-note" id="past-note"></div>
+      <div id="r-past"></div>
+      <div id="past-score" class="past-score" style="display:none"></div>
+    </div>
+
     <!-- Shubh Lagnas -->
     <div id="r-lagnas-section">
       <div class="sec-title" style="margin-bottom:10px">✦ SHUBH LAGNA WINDOWS ✦</div>
@@ -446,6 +469,8 @@ let g_gender = '';
 let g_age = 0;
 let g_stage = '';
 let g_dasha = null;
+let g_recordId = null;
+let g_pastAnswers = [];
 
 // ── "ALREADY PAID" MEMORY ────────────────────────────────
 // If a reading fails after the customer has paid, the payment is remembered (even if the app is closed)
@@ -1045,6 +1070,7 @@ async function startReading(paymentId){
   g_age=calcAge(g_dob);
   g_stage=getStage(g_age);
   g_dasha=calcDasha(g_dob);
+  const g_tob=(document.getElementById('inp-tob')||{}).value||'';
   hideErr();
   showScreen('scr-loading');
   if(imgUrl){
@@ -1076,7 +1102,7 @@ async function startReading(paymentId){
           body:JSON.stringify({
             imageData:imgData.data,
             mediaType:imgData.mediaType,
-            name:g_name, dob:g_dob, gender:g_gender,
+            name:g_name, dob:g_dob, gender:g_gender, timeOfBirth:g_tob,
             concerns:selectedConcerns,
             engine:currentEngine,
             userEmail:document.getElementById('inp-email').value.trim(),
@@ -1098,6 +1124,8 @@ async function startReading(paymentId){
     clearPaidPayment(); // the reading has been delivered, so this payment is used up
     currentReading=data.reading;
     hrReading=data.hrReading||null;
+    g_recordId=data.recordId||null;
+    if(currentReading&&currentReading.timing&&currentReading.timing.current){ g_dasha=Object.assign({},g_dasha,currentReading.timing.current); }
     renderReading();
     showScreen('scr-result');
   }catch(err){
@@ -1113,9 +1141,51 @@ async function startReading(paymentId){
 }
 
 // ── RENDER READING ───────────────────────────────────────
+function renderPast(R){
+  const sec=document.getElementById('r-past-section');
+  const box=document.getElementById('r-past');
+  box.innerHTML='';
+  document.getElementById('past-score').style.display='none';
+  const list=(R&&R.past_events)||[];
+  g_pastAnswers=list.map(()=>'');
+  if(!list.length){ sec.style.display='none'; return; }
+  sec.style.display='block';
+  const approx=R.timing&&R.timing.approx;
+  document.getElementById('past-note').textContent='Before the future, let us check the past. These are traditional readings of your palm and your Vedic timing, given as age windows, not exact dates.'+(approx?' You did not enter a time of birth, so the windows are wider.':'')+' Tap Yes, Partly or No on each one. Honest answers help us improve.';
+  list.forEach((e,i)=>{
+    const card=document.createElement('div'); card.className='past-card';
+    const h=document.createElement('div'); h.className='past-hdr'; h.textContent='AGES '+e.age_from+' TO '+e.age_to+' ('+e.years+')  |  '+String(e.area).toUpperCase();
+    const b=document.createElement('div'); b.className='past-body'; b.textContent=e.event;
+    const ba=document.createElement('div'); ba.className='past-basis'; ba.textContent=e.basis||'';
+    const row=document.createElement('div'); row.className='past-btns';
+    [['yes','Yes'],['partly','Partly'],['no','No']].forEach(([k,label])=>{
+      const btn=document.createElement('button'); btn.type='button'; btn.className='past-btn'; btn.textContent=label;
+      btn.onclick=()=>{ g_pastAnswers[i]=k; row.querySelectorAll('.past-btn').forEach(x=>x.className='past-btn'); btn.className='past-btn sel-'+k; updatePastScore(list.length,!!approx); };
+      row.appendChild(btn);
+    });
+    card.appendChild(h); card.appendChild(b); if(e.basis) card.appendChild(ba); card.appendChild(row);
+    box.appendChild(card);
+  });
+}
+let pastSaveTimer=null;
+function updatePastScore(total,approx){
+  const answered=g_pastAnswers.filter(Boolean).length;
+  const yes=g_pastAnswers.filter(a=>a==='yes').length, partly=g_pastAnswers.filter(a=>a==='partly').length;
+  const el=document.getElementById('past-score');
+  el.style.display='block';
+  if(answered<total){ el.textContent=answered+' of '+total+' answered. Matched so far: '+yes+(partly?' (plus '+partly+' partly)':'')+'.'; }
+  else { el.textContent=yes+' of '+total+' matched'+(partly?', '+partly+' partly':'')+'. '+(yes+partly>=Math.ceil(total*0.6)?'Your palm and timing are reading you well, so the predictions below deserve your attention.':'Some windows did not fit. Treat the predictions below as guidance, and consider adding your exact time of birth next time.'); }
+  if(!g_recordId) return;
+  clearTimeout(pastSaveTimer);
+  pastSaveTimer=setTimeout(()=>{
+    fetch(SERVER+'/past-feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordId:g_recordId,answers:g_pastAnswers,approx:!!approx})}).catch(()=>{});
+  },600);
+}
+
 function renderReading(){
   const R=currentReading;
   const HR=hrReading;
+  renderPast(R);
 
   const labels={classical:'✦ Classical Vedic Reading ✦',hasta:'✦ Ancient Texts Reading ✦',both:'✦ Complete Vedic Reading ✦'};
   document.getElementById('result-engine-label').textContent=labels[currentEngine]||labels.classical;
@@ -1306,13 +1376,14 @@ function setTab(name){
 
 function resetApp(){
   imgData=null; imgUrl=null; currentReading=null; hrReading=null;
-  selectedConcerns=[]; currentEngine='classical'; g_name=''; g_dob=''; g_age=0; g_stage=''; g_dasha=null;
+  selectedConcerns=[]; currentEngine='classical'; g_name=''; g_dob=''; g_age=0; g_stage=''; g_dasha=null; g_recordId=null; g_pastAnswers=[];
   document.getElementById('preview-img').style.display='none';
   document.getElementById('upload-placeholder').style.display='block';
   document.getElementById('change-hint').style.display='none';
   document.getElementById('read-btn').disabled=true;
   document.getElementById('file-inp').value='';
   document.getElementById('inp-email').value='';
+  if(document.getElementById('inp-tob')) document.getElementById('inp-tob').value='';
   document.getElementById('agree-terms').checked=false;
   document.getElementById('is-progress').checked=false;
   document.querySelectorAll('.concern-btn').forEach(b=>b.classList.remove('selected'));
