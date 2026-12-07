@@ -420,6 +420,14 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       <div style="font-size:13px;color:#333;line-height:1.7">${r.remedy||""}</div>
     </div>`).join("");
 
+  const strCol = { "Strong":"#2e8b57", "Moderate":"#E67E22", "Weak":"#C0392B", "Cannot judge":"#888" };
+  const fingersHtml = (R.finger_analysis||[]).map(f => `
+    <div style="border:1px solid #e8e8e8;border-radius:8px;padding:11px 12px;margin-bottom:8px">
+      <div style="margin-bottom:3px"><b style="color:#5C3D73;font-size:12px">${escH(f.finger)}</b> <span style="font-size:11px;color:#888">${escH(f.planet)}</span> <span style="font-size:11px;font-weight:700;color:${strCol[f.strength]||"#888"}">${escH(f.strength)}</span>${f.change?` <span style="font-size:11px;color:#6B21A8">&middot; ${escH(f.change)}</span>`:""}</div>
+      <div style="font-size:12px;color:#777;line-height:1.6">${escH(f.seen)}</div>
+      <div style="font-size:13px;color:#333;line-height:1.6;margin-top:3px">${escH(f.meaning)}</div>
+      ${f.fix?`<div style="font-size:12px;color:#2e8b57;line-height:1.6;margin-top:3px">Suggestion: ${escH(f.fix)}</div>`:""}
+    </div>`).join("");
   const positives = (R.positive_signs||[]).map(x => `
     <div style="font-size:13px;color:#2d5a3a;line-height:1.7;margin-bottom:6px">&#9672; ${x.en||""}</div>`).join("");
   const vastuHtml = (R.vastu||[]).map(v => `
@@ -507,6 +515,11 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
     ${positives ? `<div style="margin-bottom:20px;background:#f3faf5;border-radius:10px;padding:12px">
       <div style="font-size:11px;color:#2e8b57;letter-spacing:2px;margin-bottom:8px;font-weight:700">&#9672; POSITIVE SIGNS IN YOUR PALM</div>
       ${positives}
+    </div>` : ""}
+
+    ${fingersHtml ? `<div style="margin-bottom:20px">
+      <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:10px;font-weight:700">&#9995; YOUR FINGERS AND PLANETS</div>
+      ${fingersHtml}
     </div>` : ""}
 
     ${pastEvents ? `<!-- PAST -->
@@ -765,6 +778,35 @@ STEP 2 - "past_events": write 4 to 8 entries about the PAST, each built from ONE
 `;
 }
 
+// ── FINGER AND PLANET CHECK ───────────────────────────────
+const FINGER_STRENGTHS = ["Strong","Moderate","Weak","Cannot judge"];
+function cleanFingerAnalysis(list, hasPrior) {
+  if (!Array.isArray(list)) return [];
+  const str = (v, n) => String(v == null ? "" : v).replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+  const out = [];
+  for (const f of list.slice(0, 5)) {
+    if (!f || typeof f !== "object") continue;
+    const finger = str(f.finger, 30), planet = str(f.planet, 40);
+    if (!finger) continue;
+    const seen = str(f.seen, 160), meaning = str(f.meaning, 220), fix = str(f.fix, 200);
+    if (PAST_BLOCKED.test(seen + " " + meaning + " " + fix)) continue;
+    const st = FINGER_STRENGTHS.find(x => x.toLowerCase() === str(f.strength, 20).toLowerCase()) || "Cannot judge";
+    const ch = ["Improved","Same","Declined","New"].find(x => x.toLowerCase() === str(f.change, 20).toLowerCase()) || "";
+    out.push({ finger, planet, strength: st, seen, meaning, fix, change: hasPrior ? ch : "" });
+  }
+  return out;
+}
+function fingerBlock(hasTwoHands, hasPrior) {
+  return `
+=== FINGER AND PLANET CHECK (the "finger_analysis" field) ===
+Look carefully at the fingers of the main hand${hasTwoHands ? " and compare them with the other hand" : ""}. Give exactly 5 entries in this order: Index finger (Jupiter / Guru), Middle finger (Saturn / Shani), Ring finger (Sun / Surya), Little finger (Mercury / Budh), Thumb (will power and reasoning).
+Judge by proportion, never by guessing: the index finger against the ring finger (shorter, equal or longer); where the tip of the little finger reaches against the top crease of the ring finger (above, level or below) and how low it is set on the palm; the middle finger is normally the longest; the shape of each tip; whether the three segments of the finger are balanced and how the horizontal creases across the segments look; whether a finger leans or bends towards its neighbour; the gaps between fingers; how the thumb is set and how far it opens.
+If a fingertip is cut off by the photo edge, or the finger is hidden by a ring, bent or too blurred, say strength "Cannot judge" for it and write in "seen" what stopped you. Never invent.
+For each entry give "strength" (Strong, Moderate, Weak or Cannot judge), "seen" (what you observe, at most 20 words), "meaning" (one plain sentence on what it indicates about that planet's area of life), and "fix" (one short practical suggestion for a Weak or Moderate planet, otherwise an empty string).
+The "remedies", "gemstones" and "lifestyle" sections must address every planet you mark Weak here.${hasPrior ? '\nThis is a progress reading: for each finger also give "change": "Improved", "Same" or "Declined" compared with the FINGER AND PLANET STRENGTHS in the previous reading, and say in "seen" what visibly changed. If the previous reading had no value for that finger, use "New". Remember that remedies and stones from the previous reading may be the reason for an improvement.' : ""}
+`;
+}
+
 // Feedback on the past events: Yes / Partly / No per card, saved once per reading
 const feedbackLimiter = new Map(); // ip -> { count, resetAt }
 function feedbackAllowed(ip) {
@@ -882,7 +924,7 @@ async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, en
   const wantPast = !!(vim && !priorReadingSummary && age >= 8);
   const approx = !!(vim && vim.approx);
   const todayStr = new Date().toLocaleDateString("en-IN", { day:"numeric", month:"long", year:"numeric" });
-  const pastBlock = wantPast ? pastEventsPrompt(age, approx, pastTimelineText(vim), todayStr, hasTwoHands) : "";
+  const pastBlock = (wantPast ? pastEventsPrompt(age, approx, pastTimelineText(vim), todayStr, hasTwoHands) : "") + fingerBlock(hasTwoHands, !!priorReadingSummary);
   const stage = getStage(age);
   const concernsText = concerns && concerns.length > 0 ? `Primary concerns: ${concerns.join(", ")}.` : "";
 
@@ -914,7 +956,7 @@ For this new reading, you MUST:
 1. In "overall_energy", begin by briefly acknowledging this is a follow-up reading and noting what has visibly changed in the new palm photo compared to what was described before (line depth, new markings, mount development, etc).
 2. For any of the previous reading's predictions or Shubh Lagna windows whose time window has already passed (compare to today's date), explicitly say in "overall_energy" or the relevant "problems"/"predictions" entry whether the palm now shows signs consistent with that prediction having occurred, partially occurred, or not occurred — be honest and grounded in what the new palm actually shows, don't just assume the old prediction came true.
 3. Frame new "predictions" and "shubh_lagnas" as what comes NEXT, building on (not repeating) the previous reading.
-4. Keep all other JSON fields in the same format as a normal reading — do not add new fields, just weave the comparison into the existing fields as described above.
+4. Keep all other JSON fields in the same format as a normal reading, just weave the comparison into the existing fields as described above. The finger_analysis field carries a "change" value for each finger.
 ` : "";
 
   const SYSTEM = `You are a master Vedic palmist combining Samudrik Shastra with Vimshottari Dasha.
@@ -946,6 +988,9 @@ JSON structure — include ALL fields exactly as shown:
 {
   "hand_type": "detailed hand type description",${wantPast ? '\n  "palm_marks": [\n    {"hand":"main","line":"fate line","mark":"what you see","age":28}\n  ],\n  "past_events": [\n    {"age_from":26,"age_to":30,"area":"Career","mark":"the palm mark this is based on and where","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}\n  ],' : ""}
   "dominant_mount": "which mount is most developed and what it means",
+  "finger_analysis": [
+    {"finger":"Little finger","planet":"Mercury (Budh)","strength":"Strong or Moderate or Weak or Cannot judge","seen":"what you see, at most 20 words","meaning":"one plain sentence","fix":"one short suggestion, or empty"${priorReadingSummary ? ',"change":"Improved or Same or Declined or New"' : ""}}
+  ],
   "line_quality": {
     "heartLine": "whole number 1-10 judged from THIS palm only",
     "headLine": "whole number 1-10 judged from THIS palm only",
@@ -1073,6 +1118,7 @@ Include ALL sections. All dates must be future dates after June 2026, except ins
   }
   if (Array.isArray(result.palm_marks)) result.palm_marks = result.palm_marks.slice(0, 14).map(m => ({ hand: String(m && m.hand || "").slice(0, 8), line: String(m && m.line || "").slice(0, 40), mark: String(m && m.mark || "").slice(0, 120), age: Number(m && m.age) || null }));
   result.two_hands = hasTwoHands;
+  result.finger_analysis = cleanFingerAnalysis(result.finger_analysis, !!priorReadingSummary);
   const rawPast = Array.isArray(result.past_events) ? result.past_events.length : 0;
   result.past_events = wantPast ? cleanPastEvents(result.past_events, dob, age, approx) : [];
   if (wantPast) console.log("[past-events] asked=yes concerns=" + ((concerns && concerns.length) || 0) + " returned=" + rawPast + " kept=" + result.past_events.length + " marks=" + ((result.palm_marks && result.palm_marks.length) || 0));
@@ -1255,7 +1301,9 @@ Dasha: ${prev.dasha_summary||""}
 Lucky period: ${prev.lucky_period||""}
 Shubh Lagna windows: ${(prev.shubh_lagnas||[]).map(l=>`${l.window}: ${l.what_will_happen}`).join(" | ")}
 Predictions: ${(prev.predictions||[]).map(p=>`${p.category}: ${p.current_situation} (window: ${p.primary_window})`).join(" | ")}
-Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (resolution: ${p.resolution||""})`).join(" | ")}`;
+Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (resolution: ${p.resolution||""})`).join(" | ")}
+FINGER AND PLANET STRENGTHS: ${(prev.finger_analysis||[]).map(f=>`${f.finger} (${f.planet}): ${f.strength}`).join("; ")||"not recorded"}
+Remedies and stones given: ${(prev.remedies||[]).map(r=>r.remedy||"").slice(0,4).join(" | ")} ${(prev.gemstones||[]).map(g=>g.title||g.stone||"").join(", ")}`;
           }
         } catch(e) { console.error("Could not fetch prior reading for progress comparison:", e.message); }
       }

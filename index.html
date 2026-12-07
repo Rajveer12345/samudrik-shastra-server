@@ -103,6 +103,9 @@ body{min-height:100vh;background:var(--bg);color:var(--text);font-family:'Crimso
 .dasha-val{font-size:13px;color:#A78BFA;font-weight:600}
 
 /* Lagnas */
+.fing-card{border-radius:11px;padding:12px 14px;margin-bottom:9px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03)}
+.fing-hdr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:5px;font-size:12px}
+.fing-tag{font-size:10px;font-weight:700;padding:2px 9px;border-radius:9px;border:1px solid}
 .past-note{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px}
 .past-card{border-radius:11px;padding:13px 14px;margin-bottom:10px;border:1px solid rgba(255,255,255,0.1);border-left:3px solid var(--gold);background:rgba(255,255,255,0.03)}
 .past-hdr{font-size:11px;color:var(--gold);letter-spacing:1px;margin-bottom:5px}
@@ -170,7 +173,7 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
     <div style="font-size:13px;color:var(--text);line-height:1.8">
       In palmistry, the <strong style="color:var(--gold)">right hand shows the life you are living and creating now</strong>, and the <strong style="color:var(--gold)">left shows what you were born with</strong>. Reading both lets us see what has changed in your life, so your past and future readings are more accurate.<br/><br/>
       Photograph your <strong style="color:var(--gold)">right hand</strong> first, as it shows your current destiny, career and relationships. A second photo of your <strong style="color:var(--gold)">left hand</strong> is optional but recommended.<br/><br/>
-      <span style="color:var(--muted);font-size:12px;font-style:italic">Best results: palm facing up, fingers relaxed, whole palm and wrist in the frame, good natural light.</span>
+      <span style="color:var(--muted);font-size:12px;font-style:italic">Best results: palm facing up, fingers relaxed, the whole hand with all fingertips and the wrist in the frame, fingers slightly apart, rings removed if possible, good natural light. Finger length and shape also tell us about your planets.</span>
     </div>
     <button class="modal-close" onclick="closeModal('modal-hand')">I Understand — Close</button>
   </div>
@@ -264,7 +267,7 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
       <div style="font-size:20px;flex-shrink:0">&#9995;</div>
       <div style="font-size:12px;color:var(--muted);line-height:1.6">
         <input type="hidden" id="inp-writing-hand" value="right"/>
-        <br/>Photo 1: your <strong style="color:var(--gold)" class="main-hand-name">right</strong> hand. Palm facing the camera, fingers relaxed, whole palm and wrist in view, good light.
+        <br/>Photo 1: your <strong style="color:var(--gold)" class="main-hand-name">right</strong> hand. Show the whole hand: palm facing the camera, <strong>all four fingertips and the wrist in the frame</strong>, fingers slightly apart, rings removed if possible, good light.
         <br/><span class="why-link" onclick="openModal('modal-hand')">Why two hands? Tap to learn more &rarr;</span>
       </div>
     </div>
@@ -410,6 +413,13 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
     <div class="pos-box">
       <div style="font-family:'Cinzel Decorative',cursive;font-size:9px;color:var(--green);letter-spacing:2px;margin-bottom:9px">✦ AUSPICIOUS SIGNS IN YOUR PALM ✦</div>
       <div id="r-positive"></div>
+    </div>
+
+    <!-- Fingers and planets -->
+    <div id="r-fingers-section" style="display:none;margin-bottom:18px">
+      <div class="sec-title" style="margin-bottom:6px">&#9995; YOUR FINGERS AND PLANETS &#9995;</div>
+      <div class="past-note">Each finger belongs to a planet. Length, shape and the lines on the segments show how strong that planet is in your life.</div>
+      <div id="r-fingers"></div>
     </div>
 
     <!-- Past events check -->
@@ -1199,6 +1209,28 @@ async function startReading(paymentId){
 }
 
 // ── RENDER READING ───────────────────────────────────────
+const FING_COL={'Strong':'#2ECC71','Moderate':'#E67E22','Weak':'#E74C3C','Cannot judge':'#999'};
+function renderFingers(R){
+  const sec=document.getElementById('r-fingers-section'), box=document.getElementById('r-fingers');
+  box.innerHTML='';
+  const list=(R&&R.finger_analysis)||[];
+  if(!list.length){ sec.style.display='none'; return; }
+  sec.style.display='block';
+  list.forEach(f=>{
+    const card=document.createElement('div'); card.className='fing-card';
+    const h=document.createElement('div'); h.className='fing-hdr';
+    const n=document.createElement('b'); n.textContent=f.finger; n.style.color='var(--gold)';
+    const pl=document.createElement('span'); pl.textContent=f.planet||''; pl.style.color='var(--dim)';
+    const tag=document.createElement('span'); tag.className='fing-tag'; tag.textContent=f.strength; const c=FING_COL[f.strength]||'#999'; tag.style.color=c; tag.style.borderColor=c;
+    h.appendChild(n); h.appendChild(pl); h.appendChild(tag);
+    if(f.change){ const ch=document.createElement('span'); ch.className='fing-tag'; ch.textContent=f.change; ch.style.color='#A78BFA'; ch.style.borderColor='#A78BFA'; h.appendChild(ch); }
+    const seen=document.createElement('div'); seen.style.cssText='font-size:11px;color:var(--dim);line-height:1.5;margin-bottom:4px'; seen.textContent=f.seen||'';
+    const mean=document.createElement('div'); mean.style.cssText='font-size:13px;line-height:1.6'; mean.textContent=f.meaning||'';
+    card.appendChild(h); if(f.seen) card.appendChild(seen); card.appendChild(mean);
+    if(f.fix){ const fx=document.createElement('div'); fx.style.cssText='font-size:12px;color:var(--green);line-height:1.6;margin-top:4px'; fx.textContent='Suggestion: '+f.fix; card.appendChild(fx); }
+    box.appendChild(card);
+  });
+}
 function renderPast(R){
   const sec=document.getElementById('r-past-section');
   const box=document.getElementById('r-past');
@@ -1243,6 +1275,7 @@ function updatePastScore(total,approx){
 function renderReading(){
   const R=currentReading;
   const HR=hrReading;
+  renderFingers(R);
   renderPast(R);
 
   const labels={classical:'✦ Classical Vedic Reading ✦',hasta:'✦ Ancient Texts Reading ✦',both:'✦ Complete Vedic Reading ✦'};
@@ -1572,6 +1605,10 @@ function savePDF(){
     </div>`;
   }).join('');
 
+  const fingHTML=(R.finger_analysis||[]).map(f=>{
+    const e=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return `<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(201,194,214,0.2);border-radius:8px"><b style="color:#C9C2D6">${e(f.finger)}</b> <span style="color:#9B90A8;font-size:11px">${e(f.planet)}</span> <b style="font-size:11px;color:${FING_COL[f.strength]||'#999'}">${e(f.strength)}</b>${f.change?' <span style="font-size:11px;color:#A78BFA">'+e(f.change)+'</span>':''}<div style="font-size:12px;line-height:1.6;margin-top:4px">${e(f.meaning)}</div>${f.fix?'<div style="font-size:12px;color:#2ECC71;margin-top:3px">Suggestion: '+e(f.fix)+'</div>':''}</div>`;
+  }).join('');
   const posHTML=(R.positive_signs||[]).map(s=>`
     <div style="display:flex;gap:10px;margin-bottom:9px;align-items:flex-start">
       <span style="color:#2ECC71;font-size:15px;flex-shrink:0">◈</span>
@@ -1659,6 +1696,7 @@ body{font-family:'Crimson Pro',Georgia,serif;color:#F5F3F8;max-width:760px;margi
   ${posHTML}
 </div>
 
+${fingHTML?pdfSec('✋','YOUR FINGERS AND PLANETS',fingHTML):''}
 ${pdfSec('🔮','SHUBH LAGNA WINDOWS',lagnaHTML)}
 ${pdfSec('✨','PREDICTIONS',predHTML)}
 ${pdfSec('⚡','PROBLEMS IDENTIFIED',probHTML)}
