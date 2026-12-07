@@ -420,6 +420,20 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       <div style="font-size:13px;color:#333;line-height:1.7">${r.remedy||""}</div>
     </div>`).join("");
 
+  const positives = (R.positive_signs||[]).map(x => `
+    <div style="font-size:13px;color:#2d5a3a;line-height:1.7;margin-bottom:6px">&#9672; ${x.en||""}</div>`).join("");
+  const vastuHtml = (R.vastu||[]).map(v => `
+    <div style="border:1px solid #e8e8e8;border-radius:8px;padding:12px;margin-bottom:8px">
+      <div style="margin-bottom:4px"><b style="color:#5C3D73;font-size:12px">${v.direction||""}</b> <span style="font-size:11px;color:#2471A3;font-weight:700">${v.compass||""}</span></div>
+      <div style="font-size:13px;color:#333;line-height:1.7">${v.en||""}</div>
+    </div>`).join("");
+  const lifestyleHtml = (R.lifestyle||[]).map(l => `
+    <div style="border:1px solid #e8e8e8;border-left:3px solid #2e8b57;border-radius:8px;padding:12px;margin-bottom:8px">
+      <div style="font-size:12px;color:#2e8b57;font-weight:700;margin-bottom:4px">${l.title||""}</div>
+      <div style="font-size:13px;color:#333;line-height:1.7">${l.en||""}</div>
+      <div style="font-size:11px;color:#888;margin-top:4px">${l.frequency?"Frequency: "+l.frequency:""}${l.best_time?" &middot; Best time: "+l.best_time:""}</div>
+    </div>`).join("");
+
   const gemstones = (R.gemstones||[]).map(g => `
     <div style="border:1px solid #e8e8e8;border-radius:8px;padding:12px;margin-bottom:8px">
       <div style="font-weight:700;color:#1a1a1a;margin-bottom:4px">${g.title||g.stone||""} <span style="font-size:11px;color:#888">— ${g.planet||""}</span></div>
@@ -490,6 +504,11 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       </div>
     </div>
 
+    ${positives ? `<div style="margin-bottom:20px;background:#f3faf5;border-radius:10px;padding:12px">
+      <div style="font-size:11px;color:#2e8b57;letter-spacing:2px;margin-bottom:8px;font-weight:700">&#9672; POSITIVE SIGNS IN YOUR PALM</div>
+      ${positives}
+    </div>` : ""}
+
     ${pastEvents ? `<!-- PAST -->
     <div style="margin-bottom:20px">
       <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:6px;font-weight:700">&#10022; YOUR PAST, DOES IT MATCH? &#10022;</div>
@@ -527,6 +546,16 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
       ${gemstones}
     </div>
 
+    ${vastuHtml ? `<div style="margin-bottom:20px">
+      <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:12px;font-weight:700">&#129517; VASTU DIRECTIONS</div>
+      ${vastuHtml}
+    </div>` : ""}
+
+    ${lifestyleHtml ? `<div style="margin-bottom:20px">
+      <div style="font-size:11px;color:#5C3D73;letter-spacing:2px;margin-bottom:12px;font-weight:700">&#127807; LIFESTYLE PRACTICES</div>
+      ${lifestyleHtml}
+    </div>` : ""}
+
     <!-- JYOTISHI CTA -->
     <div style="background:linear-gradient(135deg,#1A0D2E,#1A0E1F);border-radius:10px;padding:20px;text-align:center;margin-bottom:20px">
       <div style="font-size:26px;margin-bottom:8px">🧙‍♂️</div>
@@ -550,7 +579,8 @@ function buildReadingEmail(name, age, stage, concerns, dasha, R) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", d => chunks.push(d));
+    let size = 0;
+    req.on("data", d => { size += d.length; if (size > 25 * 1024 * 1024) { reject(new Error("Request too large")); req.destroy(); return; } chunks.push(d); });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
@@ -681,7 +711,7 @@ const PAST_AREAS = ["Education","Career","Relocation or Travel","Relationship","
 const PAST_AREAS_UNDER_18 = ["Education","Family","Relocation or Travel","Health","Spiritual"];
 const PAST_BLOCKED = /\b(death|dead|die|dies|died|dying|deceased|passed away|passing|funeral|demise|bereave\w*|suicid\w*|accident\w*|lifespan|life span|cancer|tumou?r|fatal\w*|terminal\w*|stroke|heart attack|surgery)\b/i;
 
-function cleanPastEvents(list, dob, age, approx) {
+function cleanPastEvents(list, dob, age, approx) {  // each event must cite a mark seen on the palm
   if (!Array.isArray(list) || !dob || !isFinite(age)) return [];
   const birthYear = new Date(dob).getFullYear();
   const str = (v, n) => String(v == null ? "" : v).replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -695,37 +725,43 @@ function cleanPastEvents(list, dob, age, approx) {
     if (!area) continue;
     let event = str(e.event, 280);
     const basis = str(e.basis, 200);
-    if (event.length < 15) continue;
-    if (PAST_BLOCKED.test(event) || PAST_BLOCKED.test(basis)) continue;
+    const mark = str(e.mark, 160);
+    if (event.length < 15 || mark.length < 8) continue;
+    if (PAST_BLOCKED.test(event) || PAST_BLOCKED.test(basis) || PAST_BLOCKED.test(mark)) continue;
     if (area === "Health" && !/\b(possible|possibly|may|might|perhaps)\b/i.test(event)) event = "Possibly: " + event;
     out.push({
       age_from: ageFrom, age_to: ageTo,
       years: (birthYear + ageFrom) + " to " + (birthYear + ageTo),
-      area, event, basis,
+      area, event, basis, mark,
       strength: (!approx && String(e.strength).toLowerCase() === "strong") ? "Strong" : "Moderate"
     });
   }
   out.sort((a, b) => a.age_from - b.age_from);
-  return out.length >= 3 ? out.slice(0, 8) : [];
+  return out.length >= 3 ? out.slice(0, 8) : [];  // too few well-founded events: show none
 }
 
-function pastEventsPrompt(age, approx, timelineText, todayStr) {
+function pastEventsPrompt(age, approx, timelineText, todayStr, hasTwoHands) {
+  const allowed = (age < 18 ? PAST_AREAS_UNDER_18 : PAST_AREAS).join(", ");
   return `
-=== PAST EVENTS CHECK (the "past_events" field) ===
-Today is ${todayStr}. The customer will be asked to confirm each past event, so say only what the palm and the timeline can reasonably suggest.
-EXACT TIMING, calculated from the Moon's position at birth${approx ? " (birth time was NOT given, so these dates can be off by several years; rely more on the palm and use wider windows)" : ""}:
+=== PAST EVENTS CHECK (the "palm_marks" and "past_events" fields) ===
+Today is ${todayStr}. The customer will be asked to confirm each past event, so every statement must be anchored in something you can actually SEE on the palm.
+
+STEP 1 - "palm_marks": list the 4 to 12 clearest marks you can really see (breaks, islands, chains, forks, crosses, stars, bars, sudden changes in depth or direction, branches, travel lines, marriage lines on the edge of the palm below the little finger). For each give: "hand" (${hasTwoHands ? '"main" or "other"' : '"main"'}), "line", "mark", and "age" (your estimate of the age at which that mark sits, using the traditional age scale). Age scale to use: along the fate line the wrist is about 0, the head line crossing about 35 and the heart line crossing about 49; along the life line, count from the start between thumb and index finger at about 0 and curve down towards the wrist, the middle of the curve is about 35 to 40; along the head and heart lines, from the thumb side start (0) to the little-finger edge (about 70 to 75). Marriage or relationship lines: count them and note any forks, breaks or islands. If a line is too faint or the photo too unclear to judge, do NOT list a mark for it. Never invent marks.
+${hasTwoHands ? 'Two photos are given: the first is the MAIN hand (the one the person writes with: the life lived and built so far) and the second is the OTHER hand (what was inherited at birth). A mark seen on both hands is stronger. A mark only on the main hand usually shows a change the person made or met in life.' : 'Only one photo (the main hand) is given.'}
+
+EXACT TIMING from the Moon's position at birth${approx ? " (birth time was NOT given, so these dates can be off by several years; rely more on the palm and use wider windows)" : ""}:
 ${timelineText}
 
-Write 5 to 8 entries in "past_events" about the PAST. Every window must end before today. Rules:
-- Each entry is an age window of ${approx ? "4 to 5" : "2 to 5"} years (age_from and age_to as whole numbers, age_to not above ${age}) and ONE life area.
-- Base each entry on the palm (breaks, islands, crosses, changes in depth or direction on a line, read against the traditional age scale along the lines) AND on the timing period that covers those years. Say both in "basis" in at most 25 words.
-- Spread the entries across the life so far, from school years (if the age allows) to recent years. Include at least one from the last 5 years.
-- Allowed life areas: ${(age < 18 ? PAST_AREAS_UNDER_18 : PAST_AREAS).join(", ")}.
+STEP 2 - "past_events": write 4 to 8 entries about the PAST, each built from ONE mark in palm_marks. Rules:
+- Each entry has an age window of ${approx ? "4 to 5" : "2 to 5"} years centred on the mark's age (age_from and age_to as whole numbers, age_to not above ${age}) and ONE life area chosen by what the mark means, not from a fixed order: fate line break or change = Career; island or chain on the heart line = Relationship (emotional phase); marriage lines = Relationship or Marriage, and their count tells how many major bonds; chain or island on the head line = Education (a study or heavy-thinking phase); break or island on the life line = Health (possible low-vitality phase) or Relocation or Travel when a travel line or branch is also present; sun line starting or rising = Finances or Career recognition; fork or branch rising = growth; branch dropping = a slowdown. Use only these life areas: ${allowed}.
+- The "mark" field must say exactly what you saw and where, in at most 20 words. The "basis" field says: palm mark, then the timing period covering those years, in at most 25 words.
+- Do NOT follow a standard pattern (school, job, marriage, children). Write only what the marks support. If the marks support only 4 events, write 4. Marriage or Children events may appear ONLY when a marriage line, child line or related mark clearly supports them. If marriage lines suggest more than one significant bond, say so gently, for example "more than one important relationship phase".
+- Include events from different parts of life only if marks exist there. Include at least one from the last 6 years only if a mark supports it.
 - Health may appear ONLY as a possible phase and must use the word "possible" or "may", for example "a possible phase of low energy". Never name a disease.
 - NEVER mention death, loss of a person, funerals, suicide, accidents, lifespan, surgery, cancer or any named disease.
-- Do not invent names, places, employers or exact dates. Describe the kind of event in one plain sentence that the person can check, for example "A change of city or home, or a big change in daily routine."
+- Do not invent names, places, employers or exact dates. Describe the kind of event in one plain sentence that the person can check.
 - No negative absolutes. Neutral, respectful tone.
-- strength is "Strong" when palm and timing agree, otherwise "Moderate".${approx ? " Birth time is unknown, so use \"Moderate\" for every entry." : ""}
+- strength is "Strong" when palm mark and timing agree${hasTwoHands ? " or the mark appears on both hands" : ""}, otherwise "Moderate".${approx ? ' Birth time is unknown, so use "Moderate" for every entry.' : ""}
 `;
 }
 
@@ -835,7 +871,10 @@ function callClaude(messages, maxTokens, systemPrompt) {
   });
 }
 
-async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, engine, priorReadingSummary, tob) {
+async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, engine, priorReadingSummary, tob, extra) {
+  extra = extra || {};
+  const hasTwoHands = !!extra.imageData2;
+  const mainHand = extra.writingHand === "left" ? "left" : "right";
   const age   = dob ? calcAge(dob) : 35;
   let vim = null;
   if (dob) { try { vim = vimshottari(dob, tob); } catch (e) { console.error("Vedic timing failed:", e.message); } }
@@ -843,7 +882,7 @@ async function analyzePalm(imageData, mediaType, name, dob, gender, concerns, en
   const wantPast = !!(vim && !priorReadingSummary && age >= 8);
   const approx = !!(vim && vim.approx);
   const todayStr = new Date().toLocaleDateString("en-IN", { day:"numeric", month:"long", year:"numeric" });
-  const pastBlock = wantPast ? pastEventsPrompt(age, approx, pastTimelineText(vim), todayStr) : "";
+  const pastBlock = wantPast ? pastEventsPrompt(age, approx, pastTimelineText(vim), todayStr, hasTwoHands) : "";
   const stage = getStage(age);
   const concernsText = concerns && concerns.length > 0 ? `Primary concerns: ${concerns.join(", ")}.` : "";
 
@@ -905,14 +944,14 @@ PALM READING INSTRUCTIONS:
 
 JSON structure — include ALL fields exactly as shown:
 {
-  "hand_type": "detailed hand type description",
+  "hand_type": "detailed hand type description",${wantPast ? '\n  "palm_marks": [\n    {"hand":"main","line":"fate line","mark":"what you see","age":28}\n  ],\n  "past_events": [\n    {"age_from":26,"age_to":30,"area":"Career","mark":"the palm mark this is based on and where","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}\n  ],' : ""}
   "dominant_mount": "which mount is most developed and what it means",
   "line_quality": {
-    "heartLine": 7,
-    "headLine": 8,
-    "lifeLine": 7,
-    "fateLine": 5,
-    "sunLine": 4
+    "heartLine": "whole number 1-10 judged from THIS palm only",
+    "headLine": "whole number 1-10 judged from THIS palm only",
+    "lifeLine": "whole number 1-10 judged from THIS palm only",
+    "fateLine": "whole number 1-10 judged from THIS palm only",
+    "sunLine": "whole number 1-10 judged from THIS palm only (use 1-3 if the line is faint or absent)"
   },
   "overall_energy": "honest 2-3 sentence overall reading",
   "lucky_period": "Month Year to Month Year",
@@ -965,20 +1004,28 @@ JSON structure — include ALL fields exactly as shown:
     {"en":"second positive sign"},
     {"en":"third positive sign"},
     {"en":"fourth positive sign"}
-  ]${wantPast ? ',\n  "past_events": [\n    {"age_from":24,"age_to":27,"area":"Career","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}\n  ]' : ""}
+  ]
 }
 
 Include ALL sections. All dates must be future dates after June 2026, except inside past_events. Keep each text field under 60 words. Do NOT add any fields beyond those specified.`;
 
+  const imgBlocks = [
+    { type:"text", text: hasTwoHands ? `Photo 1: the MAIN hand (${mainHand} hand, the hand the person writes with).` : `The photo is the person's ${mainHand} hand (the hand they write with).` },
+    { type:"image", source:{ type:"base64", media_type:mediaType||"image/jpeg", data:imageData } }
+  ];
+  if (hasTwoHands) {
+    imgBlocks.push({ type:"text", text:`Photo 2: the OTHER hand (${mainHand === "left" ? "right" : "left"} hand, showing what was inherited at birth).` });
+    imgBlocks.push({ type:"image", source:{ type:"base64", media_type:extra.mediaType2||"image/jpeg", data:extra.imageData2 } });
+  }
   const messages = [{
     role: "user",
     content: [
-      { type:"image", source:{ type:"base64", media_type:mediaType||"image/jpeg", data:imageData } },
+      ...imgBlocks,
       { type:"text", text:`Analyze this palm for ${name||"the person"} (age ${age}, ${stage}). Current Dasha: ${dasha.maha} Mahadasha ending ${dasha.mahaEnds}. Return ONLY the JSON object.` }
     ]
   }];
 
-  const raw = await callClaude(messages, 9500, SYSTEM);
+  const raw = await callClaude(messages, 12000, SYSTEM);
 
   let text = raw.replace(/```json\s*/gi,"").replace(/```\s*/g,"");
   const start = text.indexOf("{");
@@ -1017,7 +1064,18 @@ Include ALL sections. All dates must be future dates after June 2026, except ins
       .replace(/,\s*]/g,"]");                      // trailing commas before ]
     result = JSON.parse(cleaned);
   }
+  // Line scores must be real numbers from this palm, never a default
+  if (result.line_quality && typeof result.line_quality === "object") {
+    for (const k of ["heartLine","headLine","lifeLine","fateLine","sunLine"]) {
+      const n = Math.round(Number(result.line_quality[k]));
+      result.line_quality[k] = isFinite(n) ? Math.min(10, Math.max(1, n)) : null;
+    }
+  }
+  if (Array.isArray(result.palm_marks)) result.palm_marks = result.palm_marks.slice(0, 14).map(m => ({ hand: String(m && m.hand || "").slice(0, 8), line: String(m && m.line || "").slice(0, 40), mark: String(m && m.mark || "").slice(0, 120), age: Number(m && m.age) || null }));
+  result.two_hands = hasTwoHands;
+  const rawPast = Array.isArray(result.past_events) ? result.past_events.length : 0;
   result.past_events = wantPast ? cleanPastEvents(result.past_events, dob, age, approx) : [];
+  if (wantPast) console.log("[past-events] asked=yes concerns=" + ((concerns && concerns.length) || 0) + " returned=" + rawPast + " kept=" + result.past_events.length + " marks=" + ((result.palm_marks && result.palm_marks.length) || 0));
   result.timing = vim ? { current: vim.current, approx: vim.approx } : null;
   result._meta = { name, age, dob, gender, stage, dasha, concerns };
   return result;
@@ -1151,7 +1209,8 @@ async function handleRequest(req, res) {
     if (!API_KEY) { console.error("Server misconfigured: reading engine key not set"); sendJSON(res,{error:GENERIC_ERROR},500); return; }
     let body;
     try { body=JSON.parse(await readBody(req)); } catch(e) { sendJSON(res,{error:"Invalid request"},400); return; }
-    const {imageData,mediaType,name,dob,gender,concerns,engine:engineIn,userEmail,paymentId,isProgress,reviewCode,timeOfBirth}=body;
+    const {imageData,mediaType,name,dob,gender,concerns,engine:engineIn,userEmail,paymentId,isProgress,reviewCode,timeOfBirth,imageData2,mediaType2,writingHand}=body;
+    const extra = { imageData2: (typeof imageData2==="string" && imageData2.length>1000) ? imageData2 : "", mediaType2: /^image\/(jpeg|png|webp)$/.test(String(mediaType2||"")) ? mediaType2 : "image/jpeg", writingHand: writingHand==="left" ? "left" : "right" };
     const tob = /^\d{1,2}:\d{2}$/.test(String(timeOfBirth||"").trim()) ? String(timeOfBirth).trim() : "";
     // ── REVIEWER ACCESS CODE (app store review only) ──
     let usingReviewCode = false;
@@ -1204,13 +1263,13 @@ Problems noted: ${(prev.problems||[]).map(p=>`${p.title||p.area}: ${p.issue} (re
       let reading, hrReadingResult = null;
       if (engine === 'both') {
         const [classicalReading, hastaReading] = await Promise.all([
-          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'classical',priorReadingSummary,tob),
-          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary,tob)
+          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'classical',priorReadingSummary,tob,extra),
+          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary,tob,extra)
         ]);
         reading = classicalReading;
         hrReadingResult = hastaReading;
       } else {
-        reading = await analyzePalm(imageData,mediaType,name,dob,gender,concerns,engine,priorReadingSummary,tob);
+        reading = await analyzePalm(imageData,mediaType,name,dob,gender,concerns,engine,priorReadingSummary,tob,extra);
       }
       const record = { id:makeId(),name:name||"Anonymous",dob:dob||"",age:dob?calcAge(dob):0,gender:gender||"",concerns:concerns||[],status:"completed",createdAt:new Date().toISOString(),readingData:reading };
       DB.readings.push(record);

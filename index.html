@@ -163,14 +163,14 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
 <body>
 <canvas id="universe"></canvas>
 
-<!-- MODAL — Why Right Hand -->
+<!-- MODAL — Why two hands -->
 <div class="modal-bg" id="modal-hand">
   <div class="modal-box">
-    <div class="modal-title">✦ Why Right Hand? ✦</div>
+    <div class="modal-title">&#10022; Why Two Hands? &#10022;</div>
     <div style="font-size:13px;color:var(--text);line-height:1.8">
-      In Vedic palmistry, the <strong style="color:var(--gold)">right hand is the active hand</strong> — it represents the life you are actively living, creating and earning through your karma in this lifetime.<br/><br/>
-      The right hand shows your <strong style="color:var(--gold)">current destiny, career, relationships and unfolding events</strong>. This is why we always read the right hand — it gives the most accurate and current reading regardless of gender.<br/><br/>
-      <span style="color:var(--muted);font-size:12px;font-style:italic">Best results: palm facing up, fingers relaxed, good natural light.</span>
+      In palmistry, the <strong style="color:var(--gold)">right hand shows the life you are living and creating now</strong>, and the <strong style="color:var(--gold)">left shows what you were born with</strong>. Reading both lets us see what has changed in your life, so your past and future readings are more accurate.<br/><br/>
+      Photograph your <strong style="color:var(--gold)">right hand</strong> first, as it shows your current destiny, career and relationships. A second photo of your <strong style="color:var(--gold)">left hand</strong> is optional but recommended.<br/><br/>
+      <span style="color:var(--muted);font-size:12px;font-style:italic">Best results: palm facing up, fingers relaxed, whole palm and wrist in the frame, good natural light.</span>
     </div>
     <button class="modal-close" onclick="closeModal('modal-hand')">I Understand — Close</button>
   </div>
@@ -259,23 +259,34 @@ footer{margin-top:22px;padding:11px;background:rgba(255,255,255,0.01);border:1px
   </div>
 
   <div class="card">
-    <span class="gold-label">UPLOAD YOUR RIGHT PALM</span>
+    <span class="gold-label">UPLOAD YOUR PALM</span>
     <div class="hand-note">
-      <div style="font-size:20px;flex-shrink:0">✋</div>
+      <div style="font-size:20px;flex-shrink:0">&#9995;</div>
       <div style="font-size:12px;color:var(--muted);line-height:1.6">
-        Please upload your <strong style="color:var(--gold)">right hand</strong> — palm facing the camera, fingers relaxed, in good light.
-        <br/><span class="why-link" onclick="openModal('modal-hand')">Why right hand? Tap to learn more →</span>
+        <input type="hidden" id="inp-writing-hand" value="right"/>
+        <br/>Photo 1: your <strong style="color:var(--gold)" class="main-hand-name">right</strong> hand. Palm facing the camera, fingers relaxed, whole palm and wrist in view, good light.
+        <br/><span class="why-link" onclick="openModal('modal-hand')">Why two hands? Tap to learn more &rarr;</span>
       </div>
     </div>
     <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-inp').click()" style="margin-top:10px">
       <input type="file" id="file-inp" accept="image/*" capture="environment" style="display:none"/>
       <div id="upload-placeholder">
-        <div style="font-size:42px;opacity:.55;margin-bottom:9px">✋</div>
-        <p style="font-family:'Cinzel Decorative',cursive;font-size:11px;color:var(--gold);margin-bottom:5px">Tap to Upload Palm Photo</p>
+        <div style="font-size:42px;opacity:.55;margin-bottom:9px">&#9995;</div>
+        <p style="font-family:'Cinzel Decorative',cursive;font-size:11px;color:var(--gold);margin-bottom:5px">Tap to Upload Photo 1</p>
         <p style="font-size:12px;color:var(--dim)">Take photo or choose from gallery</p>
       </div>
       <img id="preview-img" style="display:none"/>
       <p id="change-hint" style="display:none;font-size:11px;color:var(--dim);margin-top:7px">Tap to change photo</p>
+    </div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-top:14px">Photo 2 <span style="color:var(--dim)">(optional, recommended)</span>: your <strong style="color:var(--gold)" class="other-hand-name">left</strong> hand. It shows what you were born with and sharpens the past events.</div>
+    <div class="upload-zone" id="upload-zone2" onclick="document.getElementById('file-inp2').click()" style="margin-top:8px">
+      <input type="file" id="file-inp2" accept="image/*" capture="environment" style="display:none"/>
+      <div id="upload-placeholder2">
+        <p style="font-family:'Cinzel Decorative',cursive;font-size:11px;color:var(--gold);margin-bottom:5px">Tap to Upload Photo 2</p>
+        <p style="font-size:12px;color:var(--dim)">Optional</p>
+      </div>
+      <img id="preview-img2" style="display:none"/>
+      <p id="change-hint2" style="display:none;font-size:11px;color:var(--dim);margin-top:7px">Tap to change photo &middot; <span onclick="event.stopPropagation();clearPhoto2()" style="text-decoration:underline">remove</span></p>
     </div>
   </div>
 
@@ -454,6 +465,8 @@ const JYOTISHI_EMAIL = 'jyotish@bhagyakar.com';
 
 // Reading state
 let imgData = null;
+let imgData2 = null;
+let imgUrl2 = null;
 let imgUrl = null;
 let currentReading = null;
 let hrReading = null;
@@ -805,23 +818,65 @@ function setEngine(e){
 }
 
 // ── FILE UPLOAD ──────────────────────────────────────────
+// Phone photos are shrunk before sending (faster, and two photos stay small)
+function shrinkPhoto(file, cb){
+  const reader=new FileReader();
+  reader.onerror=()=>cb(null);
+  reader.onload=e=>{
+    const raw=e.target.result;
+    const img=new Image();
+    img.onerror=()=>{ const parts=raw.split(','); const m=parts[0].match(/:(.*?);/); cb({url:raw,data:parts[1],mediaType:m?m[1]:'image/jpeg'}); };
+    img.onload=()=>{
+      try{
+        const MAX=1600; let w=img.naturalWidth, h=img.naturalHeight;
+        const sc=Math.min(1, MAX/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
+        const c=document.createElement('canvas'); c.width=w; c.height=h;
+        c.getContext('2d').drawImage(img,0,0,w,h);
+        const url=c.toDataURL('image/jpeg',0.88);
+        cb({url:url,data:url.split(',')[1],mediaType:'image/jpeg'});
+      }catch(_){ const parts=raw.split(','); const m=parts[0].match(/:(.*?);/); cb({url:raw,data:parts[1],mediaType:m?m[1]:'image/jpeg'}); }
+    };
+    img.src=raw;
+  };
+  reader.readAsDataURL(file);
+}
 document.getElementById('file-inp').addEventListener('change',function(){
   const file=this.files[0]; if(!file) return;
-  const reader=new FileReader();
-  reader.onload=e=>{
-    imgUrl=e.target.result;
-    const parts=imgUrl.split(',');
-    const m=parts[0].match(/:(.*?);/);
-    imgData={data:parts[1],mediaType:m?m[1]:'image/jpeg'};
+  shrinkPhoto(file,r=>{
+    if(!r) return;
+    imgUrl=r.url; imgData={data:r.data,mediaType:r.mediaType};
     document.getElementById('upload-placeholder').style.display='none';
     const img=document.getElementById('preview-img');
     img.src=imgUrl; img.style.display='block';
     document.getElementById('change-hint').style.display='block';
     updateReadBtnState();
     hideErr();
-  };
-  reader.readAsDataURL(file);
+  });
 });
+document.getElementById('file-inp2').addEventListener('change',function(){
+  const file=this.files[0]; if(!file) return;
+  shrinkPhoto(file,r=>{
+    if(!r) return;
+    imgUrl2=r.url; imgData2={data:r.data,mediaType:r.mediaType};
+    document.getElementById('upload-placeholder2').style.display='none';
+    const img=document.getElementById('preview-img2');
+    img.src=imgUrl2; img.style.display='block';
+    document.getElementById('change-hint2').style.display='block';
+  });
+});
+function clearPhoto2(){
+  imgData2=null; imgUrl2=null;
+  document.getElementById('file-inp2').value='';
+  document.getElementById('preview-img2').style.display='none';
+  document.getElementById('change-hint2').style.display='none';
+  document.getElementById('upload-placeholder2').style.display='block';
+}
+function updateHandLabels(){
+  const main=document.getElementById('inp-writing-hand').value==='left'?'left':'right';
+  const other=main==='left'?'right':'left';
+  document.querySelectorAll('.main-hand-name').forEach(e=>e.textContent=main);
+  document.querySelectorAll('.other-hand-name').forEach(e=>e.textContent=other);
+}
 
 // ── JYOTISHI FORM ────────────────────────────────────────
 function openJyotishi(){
@@ -1102,6 +1157,9 @@ async function startReading(paymentId){
           body:JSON.stringify({
             imageData:imgData.data,
             mediaType:imgData.mediaType,
+            imageData2:imgData2?imgData2.data:'',
+            mediaType2:imgData2?imgData2.mediaType:'',
+            writingHand:document.getElementById('inp-writing-hand').value,
             name:g_name, dob:g_dob, gender:g_gender, timeOfBirth:g_tob,
             concerns:selectedConcerns,
             engine:currentEngine,
@@ -1375,7 +1433,7 @@ function setTab(name){
 }
 
 function resetApp(){
-  imgData=null; imgUrl=null; currentReading=null; hrReading=null;
+  imgData=null; imgUrl=null; currentReading=null; clearPhoto2(); hrReading=null;
   selectedConcerns=[]; currentEngine='classical'; g_name=''; g_dob=''; g_age=0; g_stage=''; g_dasha=null; g_recordId=null; g_pastAnswers=[];
   document.getElementById('preview-img').style.display='none';
   document.getElementById('upload-placeholder').style.display='block';
