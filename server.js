@@ -767,6 +767,7 @@ ${timelineText}
 
 STEP 2 - "past_events": write 4 to 8 entries about the PAST, each built from ONE mark in palm_marks. Rules:
 - Each entry has an age window of ${approx ? "4 to 5" : "2 to 5"} years centred on the mark's age (age_from and age_to as whole numbers, age_to not above ${age}) and ONE life area chosen by what the mark means, not from a fixed order: fate line break or change = Career; island or chain on the heart line = Relationship (emotional phase); marriage lines = Relationship or Marriage, and their count tells how many major bonds; chain or island on the head line = Education (a study or heavy-thinking phase); break or island on the life line = Health (possible low-vitality phase) or Relocation or Travel when a travel line or branch is also present; sun line starting or rising = Finances or Career recognition; fork or branch rising = growth; branch dropping = a slowdown. Use only these life areas: ${allowed}.
+- TIMING ANCHOR: life changes cluster where a new Mahadasha or Antardasha begins. When a mark's age is within 2 years of such a change in the timeline above, centre the window on that change and say so in "basis". Do not stretch a window to include a change that the mark does not support.
 - The "mark" field must say exactly what you saw and where, in at most 20 words. The "basis" field says: palm mark, then the timing period covering those years, in at most 25 words.
 - Do NOT follow a standard pattern (school, job, marriage, children). Write only what the marks support. If the marks support only 4 events, write 4. Marriage or Children events may appear ONLY when a marriage line, child line or related mark clearly supports them. If marriage lines suggest more than one significant bond, say so gently, for example "more than one important relationship phase".
 - Include events from different parts of life only if marks exist there. Include at least one from the last 6 years only if a mark supports it.
@@ -987,6 +988,7 @@ PALM READING INSTRUCTIONS:
 JSON structure — include ALL fields exactly as shown:
 {
   "hand_type": "detailed hand type description",
+  "dominant_mount": "which mount is most developed and what it means",
   "line_quality": {
     "heartLine": "whole number 1-10 judged from THIS palm only",
     "headLine": "whole number 1-10 judged from THIS palm only",
