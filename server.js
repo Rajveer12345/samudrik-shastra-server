@@ -803,7 +803,7 @@ Look carefully at the fingers of the main hand${hasTwoHands ? " and compare them
 Judge by proportion, never by guessing: the index finger against the ring finger (shorter, equal or longer); where the tip of the little finger reaches against the top crease of the ring finger (above, level or below) and how low it is set on the palm; the middle finger is normally the longest; the shape of each tip; whether the three segments of the finger are balanced and how the horizontal creases across the segments look; whether a finger leans or bends towards its neighbour; the gaps between fingers; how the thumb is set and how far it opens.
 If a fingertip is cut off by the photo edge, or the finger is hidden by a ring, bent or too blurred, say strength "Cannot judge" for it and write in "seen" what stopped you. Never invent.
 For each entry give "strength" (Strong, Moderate, Weak or Cannot judge), "seen" (what you observe, at most 20 words), "meaning" (one plain sentence on what it indicates about that planet's area of life), and "fix" (one short practical suggestion for a Weak or Moderate planet, otherwise an empty string).
-The "remedies", "gemstones" and "lifestyle" sections must address every planet you mark Weak here.${hasPrior ? '\nThis is a progress reading: for each finger also give "change": "Improved", "Same" or "Declined" compared with the FINGER AND PLANET STRENGTHS in the previous reading, and say in "seen" what visibly changed. If the previous reading had no value for that finger, use "New". Remember that remedies and stones from the previous reading may be the reason for an improvement.' : ""}
+A suggestion in "fix" is required for every Weak planet.${hasPrior ? '\nThis is a progress reading: for each finger also give "change": "Improved", "Same" or "Declined" compared with the FINGER AND PLANET STRENGTHS in the previous reading, and say in "seen" what visibly changed. If the previous reading had no value for that finger, use "New". Remember that remedies and stones from the previous reading may be the reason for an improvement.' : ""}
 `;
 }
 
@@ -960,7 +960,7 @@ For this new reading, you MUST:
 ` : "";
 
   const SYSTEM = `You are a master Vedic palmist combining Samudrik Shastra with Vimshottari Dasha.
-${bookKnowledge}${progressInstructions}${pastBlock}
+${bookKnowledge}${progressInstructions}
 PERSON: ${name||"the person"}, Age: ${age}, DOB: ${dob||"unknown"}, Gender: ${gender||"not specified"}
 LIFE STAGE: ${stage}
 CURRENT DASHA: ${dasha.maha} Mahadasha (ends ${dasha.mahaEnds}, ${dasha.remaining} years remaining), ${dasha.antar} Antardasha
@@ -986,11 +986,7 @@ PALM READING INSTRUCTIONS:
 
 JSON structure — include ALL fields exactly as shown:
 {
-  "hand_type": "detailed hand type description",${wantPast ? '\n  "palm_marks": [\n    {"hand":"main","line":"fate line","mark":"what you see","age":28}\n  ],\n  "past_events": [\n    {"age_from":26,"age_to":30,"area":"Career","mark":"the palm mark this is based on and where","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}\n  ],' : ""}
-  "dominant_mount": "which mount is most developed and what it means",
-  "finger_analysis": [
-    {"finger":"Little finger","planet":"Mercury (Budh)","strength":"Strong or Moderate or Weak or Cannot judge","seen":"what you see, at most 20 words","meaning":"one plain sentence","fix":"one short suggestion, or empty"${priorReadingSummary ? ',"change":"Improved or Same or Declined or New"' : ""}}
-  ],
+  "hand_type": "detailed hand type description",
   "line_quality": {
     "heartLine": "whole number 1-10 judged from THIS palm only",
     "headLine": "whole number 1-10 judged from THIS palm only",
@@ -1070,7 +1066,38 @@ Include ALL sections. All dates must be future dates after June 2026, except ins
     ]
   }];
 
-  const raw = await callClaude(messages, 12000, SYSTEM);
+  // The palm-marks, past-events and finger analysis run as a second request at the same time as the main reading,
+  // so the customer waits for the slower of the two, not for both added together.
+  const prevFingers = priorReadingSummary ? ((String(priorReadingSummary).match(/FINGER AND PLANET STRENGTHS:[^\n]*/) || [""])[0]) : "";
+  const INSIGHT_SYSTEM = `You are a master Vedic palmist (Samudrik Shastra). Read only what is visible in the photo(s). Return ONLY one JSON object, no other text.
+PERSON: ${name||"the person"}, Age: ${age}, Gender: ${gender||"not specified"}
+${pastBlock}
+${prevFingers ? "PREVIOUS READING: " + prevFingers + "\n" : ""}
+JSON structure:
+{${wantPast ? `
+  "palm_marks": [
+    {"hand":"main","line":"fate line","mark":"what you see","age":28}
+  ],
+  "past_events": [
+    {"age_from":26,"age_to":30,"area":"Career","mark":"the palm mark this is based on and where","event":"one plain sentence","basis":"Palm: ...; Timing: ...","strength":"Strong"}
+  ],` : ""}
+  "finger_analysis": [
+    {"finger":"Little finger","planet":"Mercury (Budh)","strength":"Strong or Moderate or Weak or Cannot judge","seen":"what you see, at most 20 words","meaning":"one plain sentence","fix":"one short suggestion, or empty"${priorReadingSummary ? ',"change":"Improved or Same or Declined or New"' : ""}}
+  ]
+}
+Use plain ASCII text only. Keep every text field short.`;
+  const insightMessages = [{ role:"user", content:[ ...imgBlocks, { type:"text", text:`Analyze this palm for ${name||"the person"} (age ${age}). Return ONLY the JSON object.` } ] }];
+  const insightPromise = (extra.skipInsights ? Promise.resolve(null) : callClaude(insightMessages, 4500, INSIGHT_SYSTEM))
+    .then(t => {
+      if (t === null) return null;
+      const cleaned = String(t).replace(/```json\s*/gi,"").replace(/```\s*/g,"");
+      const i = cleaned.indexOf("{"), j = cleaned.lastIndexOf("}");
+      if (i < 0 || j <= i) return null;
+      return JSON.parse(cleaned.slice(i, j + 1).replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,"\"").replace(/\u2014/g,"--").replace(/\u2013/g,"-").replace(/[\x00-\x1F\x7F]/g," "));
+    })
+    .catch(e => { console.error("[insights] failed:", e.message); return null; });
+
+  const [raw, insights] = await Promise.all([callClaude(messages, 8000, SYSTEM), insightPromise]);
 
   let text = raw.replace(/```json\s*/gi,"").replace(/```\s*/g,"");
   const start = text.indexOf("{");
@@ -1108,6 +1135,11 @@ Include ALL sections. All dates must be future dates after June 2026, except ins
       .replace(/,\s*}/g,"}")                       // trailing commas before }
       .replace(/,\s*]/g,"]");                      // trailing commas before ]
     result = JSON.parse(cleaned);
+  }
+  if (insights && typeof insights === "object") {
+    if (Array.isArray(insights.palm_marks)) result.palm_marks = insights.palm_marks;
+    if (Array.isArray(insights.past_events)) result.past_events = insights.past_events;
+    if (Array.isArray(insights.finger_analysis)) result.finger_analysis = insights.finger_analysis;
   }
   // Line scores must be real numbers from this palm, never a default
   if (result.line_quality && typeof result.line_quality === "object") {
@@ -1312,7 +1344,7 @@ Remedies and stones given: ${(prev.remedies||[]).map(r=>r.remedy||"").slice(0,4)
       if (engine === 'both') {
         const [classicalReading, hastaReading] = await Promise.all([
           analyzePalm(imageData,mediaType,name,dob,gender,concerns,'classical',priorReadingSummary,tob,extra),
-          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary,tob,extra)
+          analyzePalm(imageData,mediaType,name,dob,gender,concerns,'hasta',priorReadingSummary,tob,Object.assign({},extra,{skipInsights:true}))
         ]);
         reading = classicalReading;
         hrReadingResult = hastaReading;

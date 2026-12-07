@@ -1159,7 +1159,7 @@ async function startReading(paymentId){
     // Wake up server
     try{ await fetchTO(SERVER+'/health',{method:'GET'},60000); }catch(_){}
     let res, data;
-    for(let attempt=0;attempt<2;attempt++){
+    for(let attempt=0;attempt<2;attempt++){ const attemptStart=Date.now();
       try{
         res=await fetchTO(SERVER+'/read-palm',{
           method:'POST',
@@ -1182,7 +1182,7 @@ async function startReading(paymentId){
         data=await res.json();
         break;
       }catch(e){
-        if(attempt>=1) throw e;
+        if(attempt>=1 || (Date.now()-attemptStart)>40000) throw e; // a slow failure means the server probably finished, so do not run a second reading
         await new Promise(r=>setTimeout(r,4000));
       }
     }
